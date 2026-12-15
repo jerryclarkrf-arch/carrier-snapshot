@@ -1,0 +1,12 @@
+# Never upload local secrets or local-only files with a deployment.
+.env*
+*.bak
+.kilo/
+kimi.md
+docs/
+scripts/
+.github/
+AGENTS.md
+CLAUDE.md
+tsconfig.tsbuildinfo
+next-env.d.ts

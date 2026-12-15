@@ -546,12 +546,13 @@ async function lookupByNumber(
   }
 }
 
-export async function carrierIndexStats(): Promise<{
+export interface CarrierIndexStats {
   rows: number;
   size: string;
   lastSync: string | null;
-} | null> {
-  const client = getPool();
+}
+
+async function statsFor(client: Pool | null): Promise<CarrierIndexStats | null> {
   if (!client) return null;
   try {
     const { rows } = await client.query<{ rows: number; size: string; last_sync: string | null }>(
@@ -565,4 +566,17 @@ export async function carrierIndexStats(): Promise<{
   } catch {
     return null;
   }
+}
+
+export async function carrierIndexStats(): Promise<CarrierIndexStats | null> {
+  return statsFor(getPool());
+}
+
+/** Rows/size/last-sync of the DOT-inactive project, for /api/health/index. */
+export async function inactiveIndexStats(): Promise<
+  (CarrierIndexStats & { ready: boolean; completedAt: string | null }) | null
+> {
+  const [stats, status] = await Promise.all([statsFor(getInactivePool()), inactiveIndexStatus()]);
+  if (!stats) return null;
+  return { ...stats, ready: status.ready, completedAt: status.completedAt };
 }
