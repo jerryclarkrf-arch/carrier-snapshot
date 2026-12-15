@@ -236,6 +236,15 @@ uses four jobs:
 They share the `carrier-index-sync` concurrency group so they never overlap
 (the full run deletes inactive carriers, which must not race a delta insert).
 
+### Keeping the schedules enabled
+
+GitHub disables *scheduled* workflows in a public repository after **60 days
+without a push**. `keepalive.yml` runs on the 1st of each month and pushes an
+**empty commit** (`0 files, 0 lines`) with `[skip ci]`, which resets that timer
+without changing any file and without triggering CI or a Vercel deploy. A manual
+dispatch or a tag does not reset the timer - only a push does - so the empty
+commit is the smallest keep-alive that actually works.
+
 > **Where these run:** GitHub Actions on the upstream account is locked for
 > billing, so the schedules currently execute from the public fork
 > `rizwandigitaltribe-byte/carrier-snapshot`. See
