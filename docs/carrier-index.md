@@ -11,11 +11,23 @@ free Neon project so search does not depend on DOT's throttled census feed.
   are fetched per carrier by `GET /api/carrier?dot=…` when a result card is
   expanded
 
-## What the index can answer
+## Search order
 
-`/api/search` answers from the index first and only falls through to the live
-census when the index is genuinely unable to help. This is what keeps the
-Advanced page usable while DOT throttles the census feed.
+`/api/search` asks the **live census first** and falls back to the stores:
+
+```
+1. census   (capped at CENSUS_FIRST_TIMEOUT_MS, default 2500 ms;
+             an already-throttled feed fails in ms thanks to the circuit breaker)
+2. carrier-index  (DOT-active)   — every filter below answers here
+3. carrier-inactive               — for exact DOT/MC and dotStatus=inactive|any
+4. SAFER                         — last resort for simple name / DOT lookups
+```
+
+An abandoned census request is aborted (`AbortController`), so a throttled feed
+never leaves fetches running behind the answer. DB answers are cached for 60 s
+(so the census is retried promptly) while census answers keep the 1 h cache.
+
+Set `CENSUS_FIRST_TIMEOUT_MS=1` to force the fallback path when testing.
 
 | Filter | Index | Notes |
 |---|---|---|
@@ -72,11 +84,22 @@ clear 503 instead of pretending those carriers do not exist.
 A full pass pages by `dot_number` (keyset, not `$offset`) and stores the last
 USDOT it reached in `carrier_index_meta.full_sync_cursor`. `--max-minutes N`
 stops cleanly and exits **3** to mean "call me again"; the weekly workflow loops
-up to three times and the next scheduled run continues from the cursor. Deletion
-of carriers that are no longer active only runs when a pass completes in a single
-run, because the `seen_dots` temp table is per-run. Stale `running` rows older
-than six hours are marked `error (abandoned)` at the start of every run, which is
-what previously hid the fact that full refreshes were dying.
+up to three times and the next scheduled run continues from the cursor.
+
+Exit **3** is also returned for a *retryable interruption* — a terminated or
+dropped database session (`57P01`, `ECONNRESET`, `ENOTFOUND`, `ETIMEDOUT`, …).
+That is the failure that killed the 2026-12-09 run at offset 580,000 after five
+minutes of census silence; the cursor is saved after every page, so the retry
+resumes instead of starting over. The delta workflow uses the same 3-attempt
+loop, and `carrier-index` runs at **0.25–2 CU** so a bulk write is not resource
+starved.
+
+A `--limit` run is a sample: it exits 0 and never pins the resume cursor.
+
+Deletion of carriers that are no longer active only runs when a pass completes in
+a single run, because the `seen_dots` temp table is per-run. Stale `running` rows
+older than six hours are marked `error (abandoned)` at the start of every run,
+which is what previously hid the fact that full refreshes were dying.
 
 
 ## Census outages
@@ -181,10 +204,12 @@ added:
 
 | Object | Size |
 |---|---|
-| `carrier_index` table + indexes | **575 MB** |
-| database total | **583 MB** |
+| `carrier_index` table + indexes | **749 MB** |
+| database total | **757 MB** |
+| rows | 2,239,955 DOT-active carriers |
 | `pkey` / `name_fts` / `state` / `docket` / `officer` indexes | 94 / 55 / 48 / 41 / 15 MB |
-| `email` populated | 1,715,850 of 2,251,261 rows |
+| `email` populated | 1,715,850 rows |
+| filter columns | 100% backfilled (`filters_backfilled_at` set) |
 
 The old `(state, city)` index was 109 MB and could not serve the city filter (a
 leading-wildcard `LIKE`), so it was replaced by a plain `state` index; that is
@@ -192,7 +217,8 @@ where the room for the officer index came from. Keep the project under ~850 MB:
 if it approaches the cap, either drop `dba_name` from the indexed expression or
 move it to Neon Launch (`$0.35/GB-month`).
 
-The inactive store is a separate project (~300–400 MB) with its own 1 GB.
+The inactive store is a separate project with its own 1 GB: it reached **363 MB /
+1.38 M rows** on its first pass and continues from its saved cursor.
 
 ## Automatic refresh
 
