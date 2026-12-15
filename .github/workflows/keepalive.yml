@@ -1,0 +1,39 @@
+name: Keep scheduled workflows active
+
+# GitHub disables *scheduled* workflows in a public repository after 60 days
+# without a push, which would silently stop the daily carrier syncs. This pushes
+# an empty commit once a month: no files change, and `[skip ci]` stops both
+# GitHub Actions and Vercel from reacting to it.
+#
+# A dispatch or a tag does NOT reset that timer - only a push does - so an empty
+# commit is the smallest possible keep-alive.
+
+on:
+  schedule:
+    # 04:00 UTC on the 1st of every month.
+    - cron: '0 4 1 * *'
+  workflow_dispatch:
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Push an empty commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --allow-empty -m "chore: keep scheduled carrier syncs active [skip ci]"
+          git push origin HEAD:main
+          echo "Pushed an empty commit; scheduled workflows stay enabled for another 60 days."
