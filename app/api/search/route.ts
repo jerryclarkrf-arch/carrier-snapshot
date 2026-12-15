@@ -1,25 +1,42 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth/server';
-import { sodaJson, asSodaError } from '@/lib/soda';
+import { sodaJson, asSodaError, sodaCooldown } from '@/lib/soda';
 import { fetchSaferSnapshot, searchSaferByName, type SaferCarrier } from '@/lib/safer';
 import {
+  CARGO_BIT,
+  filterIndexStatus,
+  hasCargo,
+  inactiveIndexStatus,
   isCarrierIndexEnabled,
+  isInactiveIndexEnabled,
   lookupCarrierIndexByNumber,
-  searchCarrierIndex,
+  lookupInactiveCarrierByNumber,
+  searchCarrierIndexFiltered,
+  searchInactiveCarriers,
+  type CarrierIndexFilters,
+  type CarrierIndexResult,
   type IndexedCarrier,
 } from '@/lib/carrier-index';
+import { censusResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 // The census feed can be slow while it is throttled; the retry loop needs room
 // instead of being killed by the platform's default function timeout.
 export const maxDuration = 30;
 
-const CENSUS = 'https://data.transportation.gov/resource/az4n-8mr2.json';
+const CENSUS = censusResource();
 // The census is refreshed daily, so holding results for an hour is safe and
 // makes repeat lookups instant even while the feed is slow.
 const CENSUS_TTL = 60 * 60 * 1000;
 // Counts move slowly and are the most expensive query we issue, so keep them longer.
 const COUNT_TTL = 6 * 60 * 60 * 1000;
+// A DB fallback answer is reused briefly so the census is retried promptly once
+// DOT's throttle window ends. (Census answers keep the 1 h CENSUS_TTL above.)
+const FALLBACK_TTL = 60 * 1000;
+// How long a search waits for the live census before answering from the DB. The
+// circuit breaker in lib/soda.ts makes an already-throttled feed fail in ms, so
+// this cap only applies to a feed that is slow rather than rejected.
+const CENSUS_GRACE_MS = Math.max(1, Number(process.env.CENSUS_FIRST_TIMEOUT_MS || 2500));
 const MAX_CACHE = 400;
 // One attempt per query: a slow or throttled census is covered by SAFER instead
 // of retrying, which would only add latency.
@@ -29,7 +46,13 @@ const cache = new Map<string, { ts: number; ttl: number; data: unknown }>();
 
 type SearchOutcome = {
   payload?: Record<string, unknown>;
-  error?: { message: string; status: number; retryable: boolean };
+  error?: {
+    message: string;
+    status: number;
+    retryable: boolean;
+    retryAfter?: number;
+    detail?: string;
+  };
 };
 
 const inflight = new Map<string, Promise<SearchOutcome>>();
@@ -171,7 +194,7 @@ function mapIndexedCarrier(row: IndexedCarrier): CarrierRecord {
     docket: row.docket,
     legalName: row.legal_name,
     dba: row.dba_name,
-    companyOfficer: null,
+    companyOfficer: row.company_officer_1,
     entityType,
     entityTypes: entityType ? [entityType] : [],
     dotStatus: STATUS[(row.status_code || '').toUpperCase()] || 'Unknown',
@@ -184,11 +207,11 @@ function mapIndexedCarrier(row: IndexedCarrier): CarrierRecord {
     phy: { street: undefined, city: row.city || undefined, state: row.state || undefined, zip: undefined },
     mail: { street: undefined, city: undefined, state: undefined, zip: undefined },
     cargo: {
-      'General Freight': false,
-      'Fresh Produce': false,
-      Meat: false,
-      Refrigerated: false,
-      Hazmat: false,
+      'General Freight': hasCargo(row.cargo_flags, 'crgo_genfreight'),
+      'Fresh Produce': hasCargo(row.cargo_flags, 'crgo_produce'),
+      Meat: hasCargo(row.cargo_flags, 'crgo_meat'),
+      Refrigerated: hasCargo(row.cargo_flags, 'crgo_coldfood'),
+      Hazmat: hasCargo(row.cargo_flags, 'hm_ind'),
     },
     addDate: fmtDate(row.add_date),
     mcs150: fmtDate(row.mcs150_date),
@@ -210,7 +233,10 @@ export async function GET(req: NextRequest) {
   const qMcMatch = qStripped.match(/^(MC|FF|MX)(\d+)$/i);
   const qDigits = qMcMatch ? qMcMatch[2] : qStripped.replace(/\D/g, '');
   const qIsExact = !!q && (/^\d{1,9}$/.test(qStripped) || !!qMcMatch);
-  const sodaOpts = qIsExact ? SODA_EXACT : SODA_TEXT;
+  // Cancels the census request when the search has already been answered from
+  // the DB, so abandoned fetches do not pile up behind a throttled feed.
+  const censusAbort = new AbortController();
+  const sodaOpts = { ...(qIsExact ? SODA_EXACT : SODA_TEXT), signal: censusAbort.signal };
   // Discrete (advanced page)
   const fName = (p.get('name') || '').trim();
   const fDba = (p.get('dba') || '').trim();
@@ -228,6 +254,11 @@ export async function GET(req: NextRequest) {
   const countryParam = (p.get('country') || '').trim().toUpperCase();
   const country = countryParam === 'US' || countryParam === 'CA' || countryParam === 'MX' ? countryParam : '';
   const status = p.get('status') || 'all';
+  // DOT status is separate from authority status: `status` filters the docket,
+  // `dotStatus` picks which store answers (active project vs inactive project).
+  const dotStatusParam = (p.get('dotStatus') || '').trim().toLowerCase();
+  const dotStatus =
+    dotStatusParam === 'inactive' || dotStatusParam === 'any' ? dotStatusParam : 'active';
   const addedFrom = (p.get('addedFrom') || '').trim();
   const addedTo = (p.get('addedTo') || '').trim();
   // BrokerSnapshot-style advanced filters
@@ -270,7 +301,7 @@ export async function GET(req: NextRequest) {
     authorityRoles.length || operation || cargo.length || ratings.length || fleetSize.length ||
     Number.isFinite(powerMin) || Number.isFinite(powerMax) || priorRevoked || pendingAuthority);
   const hasDates = !!(addedFrom || addedTo);
-  if (!q && !hasDiscrete && !state && status === 'all' && !hasDates) {
+  if (!q && !hasDiscrete && !state && status === 'all' && dotStatus === 'active' && !hasDates) {
     return NextResponse.json({ error: 'Enter a search term or pick at least one filter.' }, { status: 400 });
   }
 
@@ -279,7 +310,7 @@ export async function GET(req: NextRequest) {
 
   const cacheKey = JSON.stringify([q, fName, fDba, fUsdot, fMc, fDocket, fDocketPrefix, fPhone, fCity, fZip, fContact,
     [...authorityRoles].sort(), authorityOp, operation, [...cargo].sort(), [...ratings].sort(), [...fleetSize].sort(),
-    powerMin, powerMax, priorRevoked, pendingAuthority, state, country, status, addedFrom, addedTo, limit, page, loggedIn]);
+    powerMin, powerMax, priorRevoked, pendingAuthority, state, country, status, dotStatus, addedFrom, addedTo, limit, page, loggedIn]);
   const hit = cached(cacheKey) as Record<string, unknown> | null;
   if (hit) return NextResponse.json({ ...hit, cached: true });
 
@@ -393,6 +424,86 @@ export async function GET(req: NextRequest) {
 
   const censusWhere = wheres.join(' AND ');
 
+  // ---- What the local carrier index can answer ------------------------------
+  // The index now carries every Advanced-page field (db/carrier-index.sql), so
+  // nothing here needs the throttled census any more. This list stays as the
+  // single place to record a future gap.
+  const indexUnsupported: string[] = [];
+
+  // `dot_number` / `docket_digits` are Postgres integers, so anything larger
+  // would be a query error rather than an empty result.
+  const asInt4 = (value: string) => {
+    const numeric = Number(value);
+    return Number.isSafeInteger(numeric) && numeric > 0 && numeric <= 2_147_483_647
+      ? numeric
+      : undefined;
+  };
+
+  // Cargo labels are stored as one bitmask, in CARGO_COLUMNS order.
+  const cargoMask = cargo.reduce((mask, label) => {
+    const bit = CARGO_BIT.get(CARGO_MAP[label]);
+    return bit === undefined ? mask : mask | (1 << bit);
+  }, 0);
+
+  const authorityStatus =
+    status === 'active' || status === 'inactive' || status === 'pending' || status === 'none'
+      ? status
+      : undefined;
+
+  const indexFilters: CarrierIndexFilters = {
+    q: fullText || undefined,
+    name: fName || undefined,
+    dba: fDba || undefined,
+    usdot: fUsdot ? asInt4(fUsdot) : undefined,
+    docket: fDocket ? asInt4(fDocket) : undefined,
+    docketPrefix: fDocketPrefix || undefined,
+    phone: fPhone || undefined,
+    city: fCity || undefined,
+    state: state || undefined,
+    zip: fZip || undefined,
+    country: country === 'US' || country === 'CA' || country === 'MX' ? country : undefined,
+    status: authorityStatus,
+    roles: authorityRoles.length > 0 ? authorityRoles : undefined,
+    rolesOp: authorityOp,
+    priorRevoked: priorRevoked || undefined,
+    operation: operation === 'A' || operation === 'B' || operation === 'C' ? operation : undefined,
+    ratings: ratings.length > 0 ? ratings : undefined,
+    fleetBuckets: fleetSize.length > 0 ? fleetSize : undefined,
+    cargoMask: cargoMask || undefined,
+    contact: fContact || undefined,
+    // Only a store was selected (dotStatus) with no other filter: list it.
+    all:
+      dotStatus !== 'active' && !fullText && !hasDiscrete && !state && status === 'all' && !hasDates
+        ? true
+        : undefined,
+    addedFrom: addedFrom || undefined,
+    addedTo: addedTo || undefined,
+    powerMin: Number.isFinite(powerMin) ? powerMin : undefined,
+    powerMax: Number.isFinite(powerMax) ? powerMax : undefined,
+  };
+  // A plain text search does not count as "filtered": it maps to the index's
+  // normal name search and should not grow a notice.
+  const indexHasFilters =
+    hasDiscrete || !!state || status !== 'all' || hasDates || dotStatus !== 'active';
+
+  // Filters that depend on the backfilled columns must not be answered from the
+  // index until scripts/backfill-carrier-filters.mjs has run: every row is still
+  // NULL there, so the query would quietly return nothing.
+  const needsFilterColumns = Boolean(
+    fZip ||
+      fContact ||
+      country ||
+      operation ||
+      cargo.length > 0 ||
+      ratings.length > 0 ||
+      fleetSize.length > 0 ||
+      priorRevoked ||
+      authorityRoles.length > 0 ||
+      status === 'pending' ||
+      status === 'none'
+  );
+  const filterStatus = needsFilterColumns ? await filterIndexStatus() : null;
+
   const countFor = async (where: string): Promise<number | null> => {
     const key = fullText ? `count:q:${fullText}` : `count:${where}`;
     const hit = cached(key);
@@ -469,6 +580,114 @@ export async function GET(req: NextRequest) {
     return payload;
   };
 
+  /**
+   * Explains what an index-backed answer covers. Only shown when filters were
+   * applied; a plain name search is the index's normal, complete path.
+   */
+  const indexNotice = (store: string): string | undefined => {
+    if (!indexHasFilters) return undefined;
+    const bits = [
+      store === 'inactive'
+        ? 'Results come from the local index of DOT-inactive carriers.'
+        : store === 'active and inactive'
+          ? 'Active and DOT-inactive carriers are merged from the local index, so paging across the two stores is approximate.'
+          : 'Results come from the local carrier index (DOT-active carriers only).',
+    ];
+    if ((fName || fDba) && !fullText) bits.push('Name filters use word-prefix matching.');
+    if (fContact) bits.push('Contact matches by prefix.');
+    if (sodaCooldown(CENSUS)) {
+      bits.push('The live FMCSA census is rate-limited right now, so census-only fields may be missing.');
+    }
+    return bits.join(' ');
+  };
+
+  const indexPayload = async (): Promise<SearchOutcome | null> => {
+    if (!isCarrierIndexEnabled()) return null;
+    // Never answer a census-only filter from a narrower dataset: the result
+    // would look like the filter was applied when it was not.
+    if (indexUnsupported.length > 0) return null;
+    // The backfilled columns are still NULL until the filter backfill runs.
+    if (filterStatus && !filterStatus.ready) return null;
+    // There is always at least one criterion by now (an empty search is a 400),
+    // but stay defensive rather than running a full-table query.
+    if (!fullText && !hasDiscrete && !state && status === 'all' && dotStatus === 'active' && !hasDates) {
+      return null;
+    }
+    // The census itself ignores `q` when discrete fields are present; keep that
+    // behaviour rather than inventing a new meaning here.
+    if (fullText && hasDiscrete) return null;
+
+    const wantsInactive = dotStatus === 'inactive' || dotStatus === 'any';
+    if (wantsInactive && !isInactiveIndexEnabled()) {
+      return {
+        error: {
+          message:
+            'DOT-inactive carriers are stored in a separate index that is not configured yet, and the live census is rate-limited by DOT. Active-carrier searches keep working.',
+          status: 503,
+          retryable: false,
+          detail: 'CARRIER_INACTIVE_DATABASE_URL is not configured',
+        },
+      };
+    }
+
+    let indexed: CarrierIndexResult | null;
+    let store = 'active';
+
+    if (dotStatus === 'inactive') {
+      indexed = await searchInactiveCarriers(indexFilters, limit, offset);
+      store = 'inactive';
+    } else if (dotStatus === 'any') {
+      // Two projects cannot be UNIONed, so both are queried and merged here.
+      const [activeRows, inactiveRows] = await Promise.all([
+        searchCarrierIndexFiltered(indexFilters, limit, offset),
+        searchInactiveCarriers(indexFilters, limit, offset),
+      ]);
+      if (!activeRows && !inactiveRows) return null;
+      const merged = new Map<number, IndexedCarrier>();
+      for (const row of [...(activeRows?.rows ?? []), ...(inactiveRows?.rows ?? [])]) {
+        if (!merged.has(row.dot_number)) merged.set(row.dot_number, row);
+      }
+      const rows = [...merged.values()]
+        .sort((a, b) => a.legal_name.localeCompare(b.legal_name))
+        .slice(0, limit);
+      indexed = {
+        rows,
+        total: (activeRows?.total ?? 0) + (inactiveRows?.total ?? 0),
+        estimated: true,
+      };
+      store = 'active and inactive';
+    } else {
+      indexed = await searchCarrierIndexFiltered(indexFilters, limit, offset);
+    }
+
+    if (!indexed || indexed.rows.length === 0) return null;
+
+    const results = indexed.rows.map(mapIndexedCarrier);
+    const payload: Record<string, unknown> = {
+      results: loggedIn ? results : maskCarriers(results),
+      total: indexed.total,
+      page,
+      limit,
+      pages: Math.max(1, Math.ceil(indexed.total / limit)),
+      cached: false,
+      source: 'index',
+      estimated: indexed.estimated,
+    };
+    const notice = indexNotice(store);
+    const notes: string[] = notice ? [notice] : [];
+    if (wantsInactive) {
+      const inactive = await inactiveIndexStatus();
+      if (!inactive.ready) {
+        notes.push(
+          `The DOT-inactive store is still being loaded (${indexed.total.toLocaleString()} carriers so far), so this list is partial.`
+        );
+      }
+    }
+    if (notes.length > 0) payload.notice = notes.join(' ');
+    // A fallback answer is only reused briefly so the census is retried soon.
+    remember(cacheKey, payload, FALLBACK_TTL);
+    return { payload };
+  };
   const runCensus = async (): Promise<SearchOutcome> => {
     const [rows, count] = await Promise.all([
       fetchRowsWithDbaFallback(censusWhere),
@@ -523,9 +742,9 @@ export async function GET(req: NextRequest) {
           source: 'safer',
           notice: note('showing basic details from FMCSA SAFER.'),
         };
-        // Deliberately not cached: the census often recovers within seconds, and
-        // the next search must be allowed to return full data. SAFER responses
-        // are cached inside lib/safer.ts, so a retry is still fast.
+        // Deliberately not cached: the census recovers eventually, and the next
+        // search must be allowed to return full data. SAFER responses are cached
+        // inside lib/safer.ts, so a retry is still fast.
         return { payload };
       }
       if (lookups.some((lookup) => lookup?.inactive)) {
@@ -542,10 +761,45 @@ export async function GET(req: NextRequest) {
           },
         };
       }
+      // SAFER answered and does not know the number: that is a legitimate "not
+      // found", not an outage. Only an unreachable SAFER (null) leaves us
+      // without an answer, and then the caller reports the census failure.
+      if (lookups.every((lookup) => lookup !== null)) {
+        return {
+          payload: {
+            results: [],
+            total: 0,
+            page: 1,
+            limit,
+            pages: 1,
+            cached: false,
+            source: 'safer',
+            notice: note(
+              `FMCSA SAFER has no record of ${qMcMatch ? 'MC' : 'USDOT'} ${qDigits} either; it may be newly registered.`
+            ),
+          },
+        };
+      }
     }
 
     if (q && !qIsExact && !hasDiscrete) {
       const found = await searchSaferByName(q, limit);
+      if (found && found.results.length === 0) {
+        // SAFER searched successfully and found nothing. Report that instead of
+        // a 503, which would suggest the query never ran at all.
+        return {
+          payload: {
+            results: [],
+            total: 0,
+            page: 1,
+            limit,
+            pages: 1,
+            cached: false,
+            source: 'safer',
+            notice: note(`FMCSA SAFER has no match for "${q}" either.`),
+          },
+        };
+      }
       if (found && found.results.length > 0) {
         const results = found.results.map((carrier) => ({
           ...carrier,
@@ -573,88 +827,106 @@ export async function GET(req: NextRequest) {
     return null;
   };
 
+  /**
+   * Exact USDOT / MC lookup answered from the stores: the active project first,
+   * then the inactive project, so a carrier the census cannot serve still resolves.
+   */
+  const indexExactPayload = async (): Promise<SearchOutcome | null> => {
+    if (!qIsExact || !qDigits || !isCarrierIndexEnabled()) return null;
+    const numeric = Number(qDigits);
+    if (!Number.isSafeInteger(numeric)) return null;
+
+    let rows = (await lookupCarrierIndexByNumber(numeric, limit)) ?? [];
+    if (rows.length === 0 && isInactiveIndexEnabled()) {
+      rows = (await lookupInactiveCarrierByNumber(numeric, limit)) ?? [];
+    }
+    if (rows.length === 0) return null;
+
+    const results = rows.map(mapIndexedCarrier);
+    const payload: Record<string, unknown> = {
+      results: loggedIn ? results : maskCarriers(results),
+      total: results.length,
+      page: 1,
+      limit,
+      pages: 1,
+      cached: false,
+      source: 'index',
+    };
+    remember(cacheKey, payload, FALLBACK_TTL);
+    return { payload };
+  };
+
+  const indexFallback = async (): Promise<SearchOutcome | null> =>
+    (await indexExactPayload()) ?? (await indexPayload());
+
+  /** Labels an answer that had to come from the DB because the census did not. */
+  const noteCensusUnavailable = (outcome: SearchOutcome): SearchOutcome => {
+    const payload = outcome.payload;
+    if (!payload) return outcome;
+    const existing = typeof payload.notice === 'string' ? payload.notice : '';
+    payload.notice = `${existing ? `${existing} ` : ''}Live FMCSA census unavailable — answered from the local carrier index.`;
+    return outcome;
+  };
+
   const run = async (): Promise<SearchOutcome> => {
     try {
-      // Exact USDOT / MC lookups hit the index first: it holds the correct DOT
-      // and docket pairing and answers in milliseconds.
-      if (qIsExact && isCarrierIndexEnabled() && qDigits) {
-        const numeric = Number(qDigits);
-        if (Number.isSafeInteger(numeric)) {
-          const indexed = await lookupCarrierIndexByNumber(numeric, limit);
-          if (indexed && indexed.length > 0) {
-            const results = indexed.map(mapIndexedCarrier);
-            const payload: Record<string, unknown> = {
-              results: loggedIn ? results : maskCarriers(results),
-              total: results.length,
-              page: 1,
-              limit,
-              pages: 1,
-              cached: false,
-              source: 'index',
-            };
-            remember(cacheKey, payload);
-            return { payload };
-          }
-        }
-      }
-
-      // Name searches hit the local index when it is enabled and populated; a
-      // miss falls through to the live census so brand-new carriers still show.
-      if (fullText && !hasDiscrete && isCarrierIndexEnabled()) {
-        const indexed = await searchCarrierIndex(fullText, limit, offset);
-        if (indexed && indexed.rows.length > 0) {
-          const results = indexed.rows.map(mapIndexedCarrier);
-          const payload: Record<string, unknown> = {
-            results: loggedIn ? results : maskCarriers(results),
-            total: indexed.total,
-            page,
-            limit,
-            pages: Math.max(1, Math.ceil(indexed.total / limit)),
-            cached: false,
-            source: 'index',
-            estimated: indexed.estimated,
-          };
-          remember(cacheKey, payload);
-          return { payload };
-        }
-      }
-
-      // Advanced searches (and filter-only queries) can only run on the census.
-      if (!q || hasDiscrete) return await runCensus();
-
-      // Simple search: start the census, but don't leave the user waiting on a
-      // slow federated query. SAFER answers in about a second, and a census
-      // result that lands later is cached for the next search.
+      // 1. The live census is the source of truth, so it is tried first. The wait
+      //    is capped at CENSUS_GRACE_MS (2.5 s), and the circuit breaker in
+      //    lib/soda.ts makes an already-throttled feed fail in milliseconds.
       const census = runCensus();
-      census.catch(() => void 0); // it may still reject after we answer from SAFER
+      const settled = census.then(
+        (outcome) => ({ kind: 'ok' as const, outcome }),
+        (error: unknown) => ({ kind: 'error' as const, error })
+      );
 
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const grace = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), qIsExact ? 2500 : 5000);
+      const grace = new Promise<{ kind: 'timeout' }>((resolve) => {
+        timer = setTimeout(() => resolve({ kind: 'timeout' }), CENSUS_GRACE_MS);
       });
 
-      let quick: SearchOutcome | null = null;
+      let first:
+        | { kind: 'ok'; outcome: SearchOutcome }
+        | { kind: 'error'; error: unknown }
+        | { kind: 'timeout' };
       try {
-        quick = await Promise.race([census, grace]);
+        first = await Promise.race([settled, grace]);
       } finally {
         if (timer) clearTimeout(timer);
       }
-      if (quick) {
-        const results = quick.payload?.['results'];
-        const empty = fullText !== null && Array.isArray(results) && results.length === 0;
-        if (empty) {
-          // Nothing matched the full-text query — SAFER's keyword search can
-          // still surface related carriers instead of a dead end.
+
+      if (first.kind === 'ok') {
+        // An empty full-text answer is still an answer, but the DB copy can hold
+        // carriers added since the last census refresh.
+        const results = first.outcome.payload?.['results'];
+        if (fullText && Array.isArray(results) && results.length === 0) {
+          const fromIndex = await indexFallback();
+          if (fromIndex) return fromIndex;
           const fromSafer = await saferFallback('no-match');
           if (fromSafer) return fromSafer;
         }
-        return quick;
+        return first.outcome;
       }
 
-      const fromSafer = await saferFallback();
-      if (fromSafer) return fromSafer;
+      // 2. Census timed out or failed: answer from the local stores.
+      const fromIndex = await indexFallback();
+      if (fromIndex) {
+        censusAbort.abort();
+        console.warn('[api/search] answered from carrier index', {
+          reason: first.kind,
+          query: fullText ? `$q=${fullText}` : censusWhere,
+        });
+        return noteCensusUnavailable(fromIndex);
+      }
 
-      // SAFER has nothing for this query — wait for the census to finish.
+      // 3. The stores have nothing usable: SAFER keeps simple lookups alive.
+      const fromSafer = await saferFallback();
+      if (fromSafer) {
+        censusAbort.abort();
+        return fromSafer;
+      }
+
+      // 4. Nothing else can answer; surface the census result/error.
+      if (first.kind === 'error') throw first.error;
       return await census;
     } catch (e) {
       const err = asSodaError(e);
@@ -664,18 +936,40 @@ export async function GET(req: NextRequest) {
         requestId: err.requestId,
         query: fullText ? `$q=${fullText}` : censusWhere,
       });
-      // Simple searches can always fall back to SAFER; advanced filters cannot.
+      // The census failed outright: answer from the local stores before giving up.
+      const fromIndex = await indexFallback();
+      if (fromIndex) return noteCensusUnavailable(fromIndex);
+      // SAFER covers simple lookups only; advanced filters cannot be honoured there.
       if (q && !hasDiscrete) {
         const fromSafer = await saferFallback();
         if (fromSafer) return fromSafer;
       }
+      // Say what is actually unavailable and for how long, instead of promising
+      // a retry "in a few seconds" that the throttled origin cannot honour.
+      const censusOnly =
+        indexUnsupported.length > 0
+          ? ` ${indexUnsupported.join(', ')} can only be searched in the live census.`
+          : '';
+      const indexNote = isCarrierIndexEnabled()
+        ? ' Name, USDOT, state and status searches keep working from the local carrier index.'
+        : '';
+      const backfillNote =
+        filterStatus && !filterStatus.ready
+          ? ` The Advanced filter columns are still being loaded${filterStatus.progress ? ` (${filterStatus.progress})` : ''}; they will answer locally once that finishes.`
+          : '';
+      const cooldown = sodaCooldown(CENSUS);
       return {
         error: {
           message: err.retryable
-            ? 'The FMCSA census feed is busy right now. Please retry in a few seconds.'
+            ? `The FMCSA census feed is rate-limited by DOT right now.${censusOnly}${indexNote}${backfillNote}`
             : 'DOT search failed.',
           status: err.retryable ? 503 : 502,
           retryable: err.retryable,
+          retryAfter: cooldown?.secondsLeft ?? 60,
+          detail:
+            indexUnsupported.length > 0
+              ? `FMCSA census feed rate-limited; ${indexUnsupported.join(', ')} unavailable`
+              : 'FMCSA census feed rate-limited',
         },
       };
     }
@@ -694,9 +988,13 @@ export async function GET(req: NextRequest) {
 
   const failure = outcome.error ?? { message: 'DOT search failed.', status: 502, retryable: false };
   const response = NextResponse.json(
-    { error: failure.message, retryable: failure.retryable, detail: 'FMCSA census feed unavailable' },
+    {
+      error: failure.message,
+      retryable: failure.retryable,
+      detail: failure.detail ?? 'FMCSA census feed unavailable',
+    },
     { status: failure.status }
   );
-  if (failure.retryable) response.headers.set('Retry-After', '5');
+  if (failure.retryable) response.headers.set('Retry-After', String(failure.retryAfter ?? 60));
   return response;
 }

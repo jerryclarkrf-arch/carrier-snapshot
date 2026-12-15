@@ -19,9 +19,12 @@ green; `/api/health/index` reported `lastSync: 2026-11-20 17:54`._
 1. Fork the upstream repo (already done:
    `rizwandigitaltribe-byte/carrier-snapshot`).
 2. In the fork: **Settings → Secrets and variables → Actions → New repository
-   secret**, add both:
+   secret**, add:
    - `CARRIER_INDEX_DATABASE_URL_UNPOOLED` — direct (unpooled) connection
-     string for the `carrier-index` Neon project
+     string for the `carrier-index` Neon project (DOT-active carriers)
+   - `CARRIER_INACTIVE_DATABASE_URL_UNPOOLED` — direct connection string for the
+     `carrier-inactive` Neon project (DOT-inactive carriers; only needed by the
+     `sync-carrier-inactive` and `backfill-carrier-filters` workflows)
    - `DOT_APP_TOKEN` — Socrata app token
 3. Open the **Actions** tab. If GitHub says workflows are disabled for the fork,
    click **I understand my workflows, go ahead and enable them**. Scheduled

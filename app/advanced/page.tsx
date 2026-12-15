@@ -45,7 +45,7 @@ const FLEET_BUCKETS: [string, string][] = [
 
 const empty = {
   name: '', dba: '', usdot: '', docket: '', docketPrefix: '', phone: '', city: '', zip: '', state: '', country: '',
-  status: 'all', addedFrom: '', addedTo: '', contact: '', authorityOp: 'or', operation: '',
+  status: 'all', dotStatus: '', addedFrom: '', addedTo: '', contact: '', authorityOp: 'or', operation: '',
   authorityRoles: [] as string[], cargo: [] as string[], rating: [] as string[],
   fleetSize: [] as string[], powerMin: '', powerMax: '', priorRevoked: false,
 };
@@ -126,7 +126,7 @@ export default function AdvancedSearch() {
   const counts: Record<GroupKey, number> = {
     identity: [f.name, f.dba, f.usdot, f.contact].filter((v) => v.trim()).length,
     location: [f.docket, f.docketPrefix, f.phone, f.city, f.zip, f.state, f.country, f.operation].filter((v) => v.trim()).length,
-    authority: (f.status !== 'all' ? 1 : 0) + (f.authorityRoles.length > 0 ? 1 : 0) + (f.priorRevoked ? 1 : 0),
+    authority: (f.status !== 'all' ? 1 : 0) + (f.dotStatus ? 1 : 0) + (f.authorityRoles.length > 0 ? 1 : 0) + (f.priorRevoked ? 1 : 0),
     safety: (f.rating.length > 0 ? 1 : 0) + (f.fleetSize.length > 0 ? 1 : 0) + (f.powerMin || f.powerMax ? 1 : 0),
     cargo: f.cargo.length > 0 ? 1 : 0,
   };
@@ -163,7 +163,7 @@ export default function AdvancedSearch() {
   async function run(targetPage = 1) {
     const anyField = [
       f.name, f.dba, f.usdot, f.docket, f.docketPrefix, f.phone, f.city, f.zip, f.state, f.country,
-      f.contact, f.operation, f.addedFrom, f.addedTo, f.powerMin, f.powerMax,
+      f.contact, f.operation, f.addedFrom, f.addedTo, f.powerMin, f.powerMax, f.dotStatus,
       f.authorityRoles.length, f.cargo.length, f.rating.length, f.fleetSize.length,
       f.priorRevoked, f.status !== 'all',
     ].some(Boolean);
@@ -188,6 +188,7 @@ export default function AdvancedSearch() {
     if (f.state) params.set('state', f.state);
     if (f.country) params.set('country', f.country);
     if (f.status !== 'all') params.set('status', f.status);
+    if (f.dotStatus) params.set('dotStatus', f.dotStatus);
     if (f.addedFrom) params.set('addedFrom', f.addedFrom);
     if (f.addedTo) params.set('addedTo', f.addedTo);
     if (f.operation) params.set('operation', f.operation);
@@ -255,7 +256,7 @@ export default function AdvancedSearch() {
             operation: '',
           };
         case 'authority':
-          return { ...p, status: 'all', authorityRoles: [], priorRevoked: false };
+          return { ...p, status: 'all', dotStatus: '', authorityRoles: [], priorRevoked: false };
         case 'safety':
           return { ...p, rating: [], fleetSize: [], powerMin: '', powerMax: '' };
         case 'cargo':
@@ -549,6 +550,22 @@ export default function AdvancedSearch() {
                         <option value="none">No MC authority</option>
                       </select>
                       <p className="field-hint">Dates no longer imply &quot;active only&quot;.</p>
+                    </div>
+                    <div>
+                      <label htmlFor="filter-dot-status" className={labelCls}>
+                        DOT record status
+                      </label>
+                      <select
+                        id="filter-dot-status"
+                        value={f.dotStatus}
+                        onChange={set('dotStatus')}
+                        className={inputCls}
+                      >
+                        <option value="">Active carriers</option>
+                        <option value="inactive">Inactive carriers</option>
+                        <option value="any">Active + inactive</option>
+                      </select>
+                      <p className="field-hint">Inactive carriers come from a separate index.</p>
                     </div>
                     <div>
                       <span className={labelCls}>Prior revocation</span>

@@ -36,7 +36,18 @@ jobs:
           fi
       - name: Sync carriers added in the last 2 days
         if: steps.config.outputs.ready == 'true'
-        run: node scripts/sync-carrier-index.mjs --delta-days 2
         env:
           CARRIER_INDEX_DATABASE_URL_UNPOOLED: ${{ secrets.CARRIER_INDEX_DATABASE_URL_UNPOOLED }}
           DOT_APP_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
+        # exit 3 = retryable interruption (dropped database session, throttled
+        # census). The script is idempotent, so a retry is safe.
+        run: |
+          for attempt in 1 2 3; do
+            echo "::group::Delta attempt $attempt"
+            node scripts/sync-carrier-index.mjs --delta-days 2
+            code=$?
+            echo "::endgroup::"
+            if [ "$code" = "0" ]; then break; fi
+            if [ "$code" != "3" ]; then exit "$code"; fi
+            sleep 20
+          done

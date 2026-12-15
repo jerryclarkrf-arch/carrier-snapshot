@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth/server';
+import { dotResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 
-const REVOKE = 'https://data.transportation.gov/resource/wb4f-neki.json';
-const AUTHHIST = 'https://data.transportation.gov/resource/yu5v-wbh6.json';
+const REVOKE = dotResource('wb4f-neki');
+const AUTHHIST = dotResource('yu5v-wbh6');
 const TTL = 30 * 60 * 1000;
 const cache = new Map<string, { ts: number; data: unknown }>();
 

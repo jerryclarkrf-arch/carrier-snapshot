@@ -1,0 +1,43 @@
+name: Backfill carrier filters
+
+on:
+  schedule:
+    # Daily at 14:00 UTC, after the delta sync and inside DOT's quiet window.
+    # The script is resumable, so it continues each day until every row is filled
+    # and then writes the marker the API reads.
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+# Shares the sync group so a backfill never runs next to a full refresh.
+concurrency:
+  group: carrier-index-sync
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-save --no-audit --no-fund pg@^8.23.1
+      - id: config
+        env:
+          INDEX_DB: ${{ secrets.CARRIER_INDEX_DATABASE_URL_UNPOOLED }}
+          DOT_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
+        run: |
+          if [ -z "$INDEX_DB" ] || [ -z "$DOT_TOKEN" ]; then
+            echo "::warning::Repository secrets CARRIER_INDEX_DATABASE_URL_UNPOOLED and/or DOT_APP_TOKEN are not set. Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Backfill Advanced filter columns and contact names
+        if: steps.config.outputs.ready == 'true'
+        run: node scripts/backfill-carrier-filters.mjs
+        env:
+          CARRIER_INDEX_DATABASE_URL_UNPOOLED: ${{ secrets.CARRIER_INDEX_DATABASE_URL_UNPOOLED }}
+          DOT_APP_TOKEN: ${{ secrets.DOT_APP_TOKEN }}

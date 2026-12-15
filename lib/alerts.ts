@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { query } from '@/lib/db';
+import { censusResource } from '@/lib/dot-api';
 
-const CENSUS = 'https://data.transportation.gov/resource/az4n-8mr2.json';
+const CENSUS = censusResource();
 const headers = () => ({ 'X-App-Token': process.env.DOT_APP_TOKEN || '' });
 
 type Row = Record<string, unknown>;
