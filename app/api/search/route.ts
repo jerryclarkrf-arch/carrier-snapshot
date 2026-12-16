@@ -660,7 +660,15 @@ export async function GET(req: NextRequest) {
       indexed = await searchCarrierIndexFiltered(indexFilters, limit, offset);
     }
 
-    if (!indexed || indexed.rows.length === 0) return null;
+    // The store itself is unavailable (not configured / cooling down / errored):
+    // let the caller try SAFER or the census.
+    if (!indexed) return null;
+
+    // A *successful* query that matched nothing is a real answer, not a failure.
+    // Only a plain name search (no filters) is left to SAFER, which can search
+    // names but cannot honour filters. Treating "0 rows" as "could not answer"
+    // is what turned "Last 7 days + state=FL" into a 503.
+    if (indexed.rows.length === 0 && fullText && !indexHasFilters) return null;
 
     const results = indexed.rows.map(mapIndexedCarrier);
     const payload: Record<string, unknown> = {
@@ -675,6 +683,9 @@ export async function GET(req: NextRequest) {
     };
     const notice = indexNotice(store);
     const notes: string[] = notice ? [notice] : [];
+    if (indexed.rows.length === 0) {
+      notes.push('No carrier in the local index matches these filters.');
+    }
     if (wantsInactive) {
       const inactive = await inactiveIndexStatus();
       if (!inactive.ready) {
