@@ -6,6 +6,8 @@
  *   npm run sync:carrier-index -- --limit 5000    # small test run
  *   npm run sync:carrier-index -- --skip-delete   # keep existing extras
  *   npm run sync:carrier-index -- --scope inactive # DOT-inactive project
+ *   npm run sync:carrier-index -- --dots 9972494   # repair specific carriers
+ *   npm run sync:carrier-index -- --dots-file missing.txt
  *   npm run sync:carrier-index -- --max-minutes 100 --restart
  *
  * Env (from .env.local or the environment):
@@ -121,6 +123,27 @@ const offsetIndex = args.indexOf('--offset');
 const startOffset = offsetIndex >= 0 ? Math.max(0, Number(args[offsetIndex + 1]) || 0) : 0;
 const deltaIndex = args.indexOf('--delta-days');
 const deltaDays = deltaIndex >= 0 ? Math.max(1, Number(args[deltaIndex + 1]) || 3) : null;
+// `--dots 123,456` (or `--dots-file missing.txt`) repairs specific carriers: it
+// fetches only those DOT numbers and upserts them, which is how a carrier that
+// fell outside the delta window gets loaded without a full pass.
+const dotsIndex = args.indexOf('--dots');
+const dotsFileIndex = args.indexOf('--dots-file');
+const dotList = [
+  ...(dotsIndex >= 0 ? String(args[dotsIndex + 1] || '').split(',') : []),
+  ...(dotsFileIndex >= 0
+    ? (() => {
+        try {
+          return readFileSync(String(args[dotsFileIndex + 1] || ''), 'utf8').split(/\s+/);
+        } catch {
+          return [];
+        }
+      })()
+    : []),
+]
+  .map((value) => Number(String(value).replace(/\D/g, '')))
+  .filter((value) => Number.isSafeInteger(value) && value > 0);
+const dotsMode = dotList.length > 0;
+const DOT_CHUNK = 50;
 const deltaSince = deltaDays
   ? new Date(Date.now() - deltaDays * 86_400_000).toISOString().slice(0, 10).replace(/-/g, '')
   : null;
@@ -131,13 +154,15 @@ const maxMinutesIndex = args.indexOf('--max-minutes');
 const maxMinutes = maxMinutesIndex >= 0 ? Math.max(1, Number(args[maxMinutesIndex + 1]) || 0) : 0;
 const restartFull = args.includes('--restart');
 const skipDelete =
-  args.includes('--skip-delete') || maxRows !== Infinity || startOffset > 0 || deltaDays !== null;
+  args.includes('--skip-delete') || maxRows !== Infinity || startOffset > 0 || deltaDays !== null || dotsMode;
 const pageSize = deltaDays
   ? Math.min(PAGE_SIZE, 5000)
   : maxRows === Infinity
     ? PAGE_SIZE
     : Math.min(PAGE_SIZE, maxRows);
-const modeLabel = `${scope} ${deltaDays ? `delta ${deltaDays}d since=${deltaSince}` : 'full'}`;
+const modeLabel = dotsMode
+  ? `${scope} dots=${dotList.length}`
+  : `${scope} ${deltaDays ? `delta ${deltaDays}d since=${deltaSince}` : 'full'}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -238,8 +263,9 @@ function mapRow(row) {
   };
 }
 
-async function fetchPage(offset, cursor) {
+async function fetchPage(offset, cursor, extraWhere = null) {
   const clauses = [scope === 'inactive' ? "status_code<>'A'" : "status_code='A'"];
+  if (extraWhere) clauses.push(extraWhere);
   // Inactive carriers rarely get a new add_date, so the MCS-150 update date is
   // the delta key for that store.
   if (deltaSince) {
@@ -427,7 +453,41 @@ try {
 
   let completedPass = false;
 
-  while (keepGoing) {
+  if (dotsMode) {
+    // Targeted repair: only the requested DOT numbers are fetched, so this
+    // works even while the census is throttling a full pass.
+    let repaired = 0;
+    for (let i = 0; i < dotList.length; i += DOT_CHUNK) {
+      const chunk = dotList.slice(i, i + DOT_CHUNK);
+      const page = await fetchPage(0, null, `dot_number in (${chunk.join(',')})`);
+      if (!Array.isArray(page)) throw new Error('The FMCSA census feed returned an unexpected response.');
+      const unique = [
+        ...new Map(
+          page
+            .map(mapRow)
+            .filter(Boolean)
+            .map((carrier) => [carrier.dot_number, carrier])
+        ).values(),
+      ];
+      for (let index = 0; index < unique.length; index += BATCH_SIZE) {
+        await upsertBatch(client, unique.slice(index, index + BATCH_SIZE));
+      }
+      repaired += unique.length;
+      processed += unique.length;
+      console.log(
+        `  ${repaired} repaired (${Math.min(i + DOT_CHUNK, dotList.length)}/${dotList.length} requested)`
+      );
+      if (i + DOT_CHUNK < dotList.length) await sleep(1000);
+    }
+    if (repaired < dotList.length) {
+      console.log(
+        `  ${dotList.length - repaired} DOT number(s) were not returned by the census (removed or inactive)`
+      );
+    }
+    completedPass = true;
+  }
+
+  while (keepGoing && !dotsMode) {
     const page = await fetchPage(deltaSince ? offset : 0, deltaSince ? null : cursor);
     if (!Array.isArray(page) || page.length === 0) {
       completedPass = true;

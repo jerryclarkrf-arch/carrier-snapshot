@@ -59,7 +59,33 @@ so ten digits are an equality match and fewer are a prefix match.
 while `dotStatus=active|inactive|any` chooses the store (`any` merges both and
 says so, because paging across two projects is approximate).
 
-### Filter backfill marker
+### Index storage budget
+
+Measured on the active store (2,239,955 rows, 749 MB table + indexes, ~757 MB
+database) by building each index over a copy of the searchable columns:
+
+| Index | Purpose | Size |
+|---|---|---|
+| `carrier_index_name_fts_idx` (GIN, exists) | company name / DBA word-prefix search | 57 MB |
+| `carrier_index_docket_idx` (btree `docket_digits`, exists) | MC / docket number (slot 1) | 44 MB |
+| `carrier_index_state_idx` (btree, exists) | state filter | 69 MB |
+| `carrier_index_officer_idx` (btree, exists) | contact prefix | 98 MB |
+| **`phone` btree (missing)** | phone equality — turns a ~500 ms scan into ~1 ms | **65 MB** |
+| `upper(legal_name) text_pattern_ops` (optional) | name *prefix* via btree | 86 MB |
+| `legal_name gin_trgm_ops` (optional) | name *substring* (`LIKE '%falcon%'`) | 97 MB |
+
+Company name and MC are **already indexed**, so they cost nothing extra. The only
+cheap win left is phone:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS carrier_index_phone_idx
+  ON carrier_index (phone);
+```
+
+65 MB raises the database from 757 MB to ~822 MB, inside the ~850 MB target but
+leaving little room for bloat — check `pg_database_size` first. Without it a
+phone lookup is a ~500 ms sequential scan, which is why it was left out.
+
 
 The Advanced columns are filled by `npm run backfill:carrier-filters`, which
 writes `filters_backfilled_at` into `carrier_index_meta` when every row is done.

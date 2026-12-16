@@ -34,17 +34,21 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Sync carriers added in the last 2 days
+      - name: Sync carriers added in the last 30 days
         if: steps.config.outputs.ready == 'true'
         env:
           CARRIER_INDEX_DATABASE_URL_UNPOOLED: ${{ secrets.CARRIER_INDEX_DATABASE_URL_UNPOOLED }}
           DOT_APP_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
         # exit 3 = retryable interruption (dropped database session, throttled
         # census). The script is idempotent, so a retry is safe.
+        # 30 days, not 2: the delta is the only self-healing pass between weekly
+        # full runs, so a carrier that a failed run skipped (or that was created
+        # while the sync was failing) must stay inside the window long enough for
+        # a later run to pick it up.
         run: |
           for attempt in 1 2 3; do
             echo "::group::Delta attempt $attempt"
-            node scripts/sync-carrier-index.mjs --delta-days 2
+            node scripts/sync-carrier-index.mjs --delta-days 30
             code=$?
             echo "::endgroup::"
             if [ "$code" = "0" ]; then break; fi

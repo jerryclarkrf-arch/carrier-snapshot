@@ -10,7 +10,8 @@
         "apply:carrier-index-schema": "node scripts/apply-carrier-index-schema.mjs",
         "backfill:carrier-email": "node scripts/backfill-carrier-email.mjs",
         "backfill:carrier-filters": "node scripts/backfill-carrier-filters.mjs",
-        "sync:carrier-index": "node scripts/sync-carrier-index.mjs"
+        "sync:carrier-index": "node scripts/sync-carrier-index.mjs",
+        "report:missing-carriers": "node scripts/find-missing-carriers.mjs"
     },
     "dependencies": {
         "@neon/config": "^1.9.2",
