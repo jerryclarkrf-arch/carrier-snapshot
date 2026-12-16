@@ -248,8 +248,14 @@ function buildFilterQuery(filters: CarrierIndexFilters): FilterQuery | null {
       `(docket_prefix = ${prefix} OR docket2_prefix = ${prefix} OR docket3_prefix = ${prefix})`
     );
   }
-  // Phone numbers are stored as ten raw digits, like the census column.
-  if (filters.phone) clauses.push(`phone LIKE '%' || ${bind(filters.phone)} || '%'`);
+  // Phone numbers are stored as ten raw digits, like the census column. A full
+  // ten-digit value is an equality match (which is what the simple lookup sends);
+  // a shorter one is the Advanced page's partial filter.
+  if (filters.phone) {
+    const digits = filters.phone.replace(/\D/g, '');
+    if (digits.length >= 10) clauses.push(`phone = ${bind(digits.slice(-10))}`);
+    else if (digits) clauses.push(`phone LIKE '%' || ${bind(digits)} || '%'`);
+  }
   if (filters.city) clauses.push(`upper(city) LIKE '%' || upper(${bind(filters.city)}) || '%'`);
   if (filters.state) clauses.push(`state = ${bind(filters.state)}`);
 

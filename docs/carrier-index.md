@@ -33,7 +33,7 @@ Set `CENSUS_FIRST_TIMEOUT_MS=1` to force the fallback path when testing.
 |---|---|---|
 | Company name / DBA | yes | word-prefix full-text match |
 | USDOT, docket, docket prefix | yes | docket matches slots 1, 2 and 3 |
-| Phone, city, state | yes | prefix / exact matches |
+| Phone, city, state | yes | phone: ten digits = exact, fewer = prefix; city prefix |
 | ZIP | yes | 5 digits exact, fewer = prefix range |
 | Country (US / CA / MX) | yes | `nationality`; US includes nulls |
 | Authority `active`, `inactive` | yes | docket slot 1 |
@@ -48,6 +48,12 @@ Set `CENSUS_FIRST_TIMEOUT_MS=1` to force the fallback path when testing.
 
 Text filters use word-prefix matching, so `FALCON` matches `FALCON TRUCKING`
 while `ALCON` does not; contact names match by prefix for the same reason.
+
+The simple lookup detects a phone number itself: any input made only of digits
+and phone punctuation with ten or more digits — `(678) 690-0291`, `678.690.0291`,
+`+1 678 690 0291` — is matched against `phone` (the last ten raw digits) instead
+of being sent to full-text search. Both stores keep `phone` as ten raw digits,
+so ten digits are an equality match and fewer are a prefix match.
 
 **DOT status** is separate from authority status: `status` filters the docket,
 while `dotStatus=active|inactive|any` chooses the store (`any` merges both and

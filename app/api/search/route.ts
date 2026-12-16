@@ -233,6 +233,15 @@ export async function GET(req: NextRequest) {
   const qMcMatch = qStripped.match(/^(MC|FF|MX)(\d+)$/i);
   const qDigits = qMcMatch ? qMcMatch[2] : qStripped.replace(/\D/g, '');
   const qIsExact = !!q && (/^\d{1,9}$/.test(qStripped) || !!qMcMatch);
+  // A phone number is digits plus phone punctuation only, with ten or more
+  // digits (the census and the index store the last ten as raw digits).
+  // Without this, "(678) 690-0291" went to full-text search and never touched
+  // the `phone` column that both stores can match on.
+  const qPhoneDigits = q.replace(/\D/g, '');
+  const qPhone =
+    !qMcMatch && /^[\d\s()+.-]+$/.test(q) && qPhoneDigits.length >= 10
+      ? qPhoneDigits.slice(-10)
+      : '';
   // Cancels the census request when the search has already been answered from
   // the DB, so abandoned fetches do not pile up behind a throttled feed.
   const censusAbort = new AbortController();
@@ -341,7 +350,10 @@ export async function GET(req: NextRequest) {
     if (fCity) wheres.push(`upper(phy_city) like '%${esc(fCity.toUpperCase())}%'`);
     if (fZip) wheres.push(`phy_zip like '%${esc(fZip)}%'`);
   } else if (q) {
-    if ((/^\d+$/.test(qStripped) || qMcMatch) && qDigits) {
+    if (qPhone) {
+      // Phone numbers are stored as ten raw digits, so this is an equality match.
+      wheres.push(`phone='${esc(qPhone)}'`);
+    } else if ((/^\d+$/.test(qStripped) || qMcMatch) && qDigits) {
       // Docket numbers can sit in any of the three slots. Phone numbers are
       // stored as ten raw digits, so only match them for phone-shaped input:
       // the old `phone like '%…%'` ran a full scan on every USDOT lookup and
@@ -350,7 +362,6 @@ export async function GET(req: NextRequest) {
         `dot_number='${esc(qDigits)}'`,
         ...['1', '2', '3'].map((slot) => `docket${slot}='${esc(qDigits)}'`),
       ];
-      if (qDigits.length >= 10) conditions.push(`phone='${esc(qDigits.slice(-10))}'`);
       wheres.push(`(${conditions.join(' OR ')})`);
     } else {
       // SoQL full-text search is index-backed (~0.4s). A leading-wildcard LIKE
@@ -457,7 +468,7 @@ export async function GET(req: NextRequest) {
     usdot: fUsdot ? asInt4(fUsdot) : undefined,
     docket: fDocket ? asInt4(fDocket) : undefined,
     docketPrefix: fDocketPrefix || undefined,
-    phone: fPhone || undefined,
+    phone: fPhone || qPhone || undefined,
     city: fCity || undefined,
     state: state || undefined,
     zip: fZip || undefined,
@@ -473,7 +484,7 @@ export async function GET(req: NextRequest) {
     contact: fContact || undefined,
     // Only a store was selected (dotStatus) with no other filter: list it.
     all:
-      dotStatus !== 'active' && !fullText && !hasDiscrete && !state && status === 'all' && !hasDates
+      dotStatus !== 'active' && !fullText && !qPhone && !hasDiscrete && !state && status === 'all' && !hasDates
         ? true
         : undefined,
     addedFrom: addedFrom || undefined,
@@ -484,7 +495,7 @@ export async function GET(req: NextRequest) {
   // A plain text search does not count as "filtered": it maps to the index's
   // normal name search and should not grow a notice.
   const indexHasFilters =
-    hasDiscrete || !!state || status !== 'all' || hasDates || dotStatus !== 'active';
+    hasDiscrete || !!qPhone || !!state || status !== 'all' || hasDates || dotStatus !== 'active';
 
   // Filters that depend on the backfilled columns must not be answered from the
   // index until scripts/backfill-carrier-filters.mjs has run: every row is still
@@ -610,7 +621,7 @@ export async function GET(req: NextRequest) {
     if (filterStatus && !filterStatus.ready) return null;
     // There is always at least one criterion by now (an empty search is a 400),
     // but stay defensive rather than running a full-table query.
-    if (!fullText && !hasDiscrete && !state && status === 'all' && dotStatus === 'active' && !hasDates) {
+    if (!fullText && !qPhone && !hasDiscrete && !state && status === 'all' && dotStatus === 'active' && !hasDates) {
       return null;
     }
     // The census itself ignores `q` when discrete fields are present; keep that
@@ -684,7 +695,11 @@ export async function GET(req: NextRequest) {
     const notice = indexNotice(store);
     const notes: string[] = notice ? [notice] : [];
     if (indexed.rows.length === 0) {
-      notes.push('No carrier in the local index matches these filters.');
+      notes.push(
+        qPhone
+          ? `No carrier in the local index uses phone (${qPhone.slice(0, 3)}) ${qPhone.slice(3, 6)}-${qPhone.slice(6)}.`
+          : 'No carrier in the local index matches these filters.'
+      );
     }
     if (wantsInactive) {
       const inactive = await inactiveIndexStatus();
@@ -793,7 +808,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    if (q && !qIsExact && !hasDiscrete) {
+    if (q && !qIsExact && !qPhone && !hasDiscrete) {
       const found = await searchSaferByName(q, limit);
       if (found && found.results.length === 0) {
         // SAFER searched successfully and found nothing. Report that instead of
@@ -951,7 +966,7 @@ export async function GET(req: NextRequest) {
       const fromIndex = await indexFallback();
       if (fromIndex) return noteCensusUnavailable(fromIndex);
       // SAFER covers simple lookups only; advanced filters cannot be honoured there.
-      if (q && !hasDiscrete) {
+      if (q && !qPhone && !hasDiscrete) {
         const fromSafer = await saferFallback();
         if (fromSafer) return fromSafer;
       }
