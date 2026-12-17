@@ -46,6 +46,23 @@ tokens* → Repository access: only `carrier-snapshot` → Permissions → Actio
 **Read and write**. Without it the buttons are disabled and the page says so;
 everything else on the page still works.
 
+### Token scope guard
+
+The console inspects the token prefix and shows a **security note** on the sync
+section when it is not a fine-grained PAT:
+
+| Prefix | Kind | What it can do |
+|---|---|---|
+| `github_pat_…` | fine-grained PAT | only the chosen repository (recommended) |
+| `ghp_…` | classic PAT | every repo the account can write |
+| `gho_…`, `ghu_…`, `ghs_…` | OAuth / CLI / server token | every repo the account can reach; expires when that session is revoked |
+
+A `gho_` token works for dispatching, but it is tied to the `gh` CLI login: if
+that login is rotated or revoked the console breaks, and the token is far broader
+than needed. Replace it with a fine-grained token and update the env var — no
+code change required.
+
+
 The four jobs mirror `.github/workflows`:
 
 | Job | Workflow | Schedule |

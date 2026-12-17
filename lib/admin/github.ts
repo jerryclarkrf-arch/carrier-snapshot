@@ -20,10 +20,26 @@ export interface GithubRun {
   branch: string;
 }
 
+export type GithubTokenKind = 'fine-grained' | 'classic' | 'oauth' | 'unknown';
+
+/**
+ * A `github_pat_…` token is a fine-grained PAT (scoped to one repo). `gho_…` is
+ * the gh CLI's OAuth token and `ghp_…` a classic PAT — both grant far more
+ * access than dispatching one workflow needs, so the console warns when it sees
+ * one of those instead of failing silently.
+ */
+export function tokenKind(token: string): GithubTokenKind {
+  if (!token) return 'unknown';
+  if (token.startsWith('github_pat_')) return 'fine-grained';
+  if (token.startsWith('ghp_')) return 'classic';
+  if (token.startsWith('gho_') || token.startsWith('ghu_') || token.startsWith('ghs_')) return 'oauth';
+  return 'unknown';
+}
+
 export function githubConfig() {
   const token = process.env.GITHUB_DISPATCH_TOKEN || '';
   const repo = process.env.GITHUB_REPO || 'rizwandigitaltribe-byte/carrier-snapshot';
-  return { token, repo, configured: Boolean(token) };
+  return { token, repo, configured: Boolean(token), kind: tokenKind(token) };
 }
 
 async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {

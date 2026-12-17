@@ -225,6 +225,18 @@ export default async function AdminPage({
             (fine-grained PAT with Actions: write on {config.repo}) to the environment.
           </p>
         )}
+        {config.configured && config.kind !== 'fine-grained' && (
+          <p className="mt-2 border border-amber-600 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+            <span className="font-semibold">Security note:</span>{' '}
+            {config.kind === 'oauth'
+              ? 'GITHUB_DISPATCH_TOKEN is a gh CLI OAuth token (gho_…). It works, but it grants write access to every repository your account can reach.'
+              : config.kind === 'classic'
+                ? 'GITHUB_DISPATCH_TOKEN is a classic PAT (ghp_…), which grants repo-wide write access.'
+                : 'GITHUB_DISPATCH_TOKEN has an unrecognised format; verify its scope.'}{' '}
+            Replace it with a fine-grained token: repository access <em>only</em> {config.repo},
+            permissions <em>Actions: Read and write</em> + <em>Metadata: Read</em>.
+          </p>
+        )}
         {running.length > 0 && (
           <p className="mt-2 text-xs leading-5 text-steel">
             Active now:{' '}
