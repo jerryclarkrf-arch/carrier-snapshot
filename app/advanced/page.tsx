@@ -7,6 +7,7 @@ import Footer from '@/components/Footer';
 import CarrierCard, { Carrier } from '@/components/CarrierCard';
 import { authClient } from '@/lib/auth/client';
 import { isRetryable, searchWithRetry } from '@/lib/search-client';
+import { capture, resultBucket } from '@/lib/analytics';
 import {
   AlertIcon,
   ArrowLeftIcon,
@@ -210,6 +211,12 @@ export default function AdvancedSearch() {
       setPage(json.page || 1);
       setPages(json.pages || 0);
       setNotice(json.notice || null);
+      capture('carrier_search', {
+        surface: 'advanced',
+        source: json.source ?? 'unknown',
+        results: resultBucket(json.total),
+        filter_groups: applied,
+      });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Search failed');
       setCanRetry(isRetryable(e));

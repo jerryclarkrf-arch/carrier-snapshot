@@ -69,6 +69,7 @@ export default async function AdminPage({
   ]);
 
   const config = githubConfig();
+  const analyticsConfigured = Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY);
   const running = activeRuns(ghRuns);
   const runs = [
     ...health.activeRuns.map((run) => ({ ...run, store: 'active' as const })),
@@ -419,16 +420,36 @@ export default async function AdminPage({
         </ul>
       </section>
 
-      <section aria-labelledby="analytics" className="mt-8 border border-ink/20 bg-white px-4 py-3">
-        <h2 id="analytics" className="font-mono text-[10px] uppercase tracking-[0.16em] text-steel">
-          Analytics — next phase
-        </h2>
+      <section aria-labelledby="analytics" className="mt-8 border-2 border-ink bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="analytics" className="font-mono text-[10px] uppercase tracking-[0.16em] text-steel">
+            Analytics
+          </h2>
+          <Tag tone={analyticsConfigured ? 'ok' : 'warn'}>
+            {analyticsConfigured ? 'posthog connected' : 'awaiting key'}
+          </Tag>
+        </div>
         <p className="mt-1 max-w-3xl text-[12px] leading-5 text-steel">
-          Vercel Web Analytics is installed (50k events/month, 1-month reporting window on
-          Hobby). Traffic charts will move here once we snapshot the Vercel API into this
-          database nightly, or fall back to a first-party counter — either keeps history past
-          Vercel&apos;s one-month window.
+          PostHog Cloud free tier: 1M events/month, 5,000 session recordings, 1-year retention.
+          Pageviews are captured plus one <code className="font-mono">carrier_search</code> event per
+          search (surface, source and a bucketed result count — never the query itself).{' '}
+          <strong>/admin</strong>, <strong>/auth</strong> and <strong>/account</strong> are excluded
+          from capture and from recordings.
         </p>
+        {!analyticsConfigured && (
+          <p className="mt-2 text-[12px] leading-5 text-alert">
+            Set <code className="font-mono">NEXT_PUBLIC_POSTHOG_KEY</code> (PostHog → Project
+            settings → Project API key, <code className="font-mono">phc_…</code>) and redeploy.
+          </p>
+        )}
+        <a
+          href="https://us.posthog.com"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block font-mono text-[10px] uppercase tracking-[0.08em] underline"
+        >
+          Open PostHog →
+        </a>
       </section>
 
       <footer className="mt-10 flex flex-wrap items-center gap-3 border-t border-ink/15 pt-3 font-mono text-[10px] uppercase tracking-[0.08em] text-steel">
