@@ -558,6 +558,60 @@ export interface CarrierIndexStats {
   lastSync: string | null;
 }
 
+export interface SyncRun {
+  id: number;
+  startedAt: string;
+  finishedAt: string | null;
+  rowsLoaded: number | null;
+  status: string;
+  message: string | null;
+  dbSizeBytes: number | null;
+}
+
+/**
+ * Recent sync runs for one store. Used by the admin console; a missing table
+ * (fresh project) yields an empty list rather than an error.
+ */
+async function runsFor(client: Pool | null, limit: number): Promise<SyncRun[]> {
+  if (!client) return [];
+  try {
+    const { rows } = await client.query<{
+      id: string;
+      started_at: string;
+      finished_at: string | null;
+      rows_loaded: number | null;
+      status: string;
+      message: string | null;
+      db_size_bytes: string | null;
+    }>(
+      `SELECT id, started_at, finished_at, rows_loaded, status, message, db_size_bytes
+         FROM carrier_index_sync_runs
+        ORDER BY id DESC
+        LIMIT $1`,
+      [limit]
+    );
+    return rows.map((row) => ({
+      id: Number(row.id),
+      startedAt: new Date(row.started_at).toISOString(),
+      finishedAt: row.finished_at ? new Date(row.finished_at).toISOString() : null,
+      rowsLoaded: row.rows_loaded ?? null,
+      status: row.status,
+      message: row.message,
+      dbSizeBytes: row.db_size_bytes ? Number(row.db_size_bytes) : null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function carrierIndexRuns(limit = 20): Promise<SyncRun[]> {
+  return runsFor(getPool(), limit);
+}
+
+export async function inactiveIndexRuns(limit = 20): Promise<SyncRun[]> {
+  return runsFor(getInactivePool(), limit);
+}
+
 async function statsFor(client: Pool | null): Promise<CarrierIndexStats | null> {
   if (!client) return null;
   try {

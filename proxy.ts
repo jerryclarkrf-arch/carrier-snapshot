@@ -6,5 +6,7 @@ export default auth.middleware({
 });
 
 export const config = {
-  matcher: ['/account/:path*'],
+  // /admin is redirected to sign-in at the edge; the page then re-checks the
+  // ADMIN_EMAILS allowlist server-side (and 404s everyone else).
+  matcher: ['/account/:path*', '/admin/:path*'],
 };
