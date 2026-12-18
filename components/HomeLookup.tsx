@@ -20,6 +20,7 @@ import {
 } from '@/components/icons';
 import { authClient } from '@/lib/auth/client';
 import { isRetryable, searchWithRetry } from '@/lib/search-client';
+import { capture, queryKind, resultBucket } from '@/lib/analytics';
 
 const SOURCE_LABELS = {
   census: 'FMCSA census',
@@ -69,6 +70,12 @@ export default function HomeLookup() {
       setPages(json.pages || 0);
       setNotice(json.notice || null);
       setSource(json.source || null);
+      capture('carrier_search', {
+        surface: 'quick',
+        source: json.source ?? 'unknown',
+        results: resultBucket(json.total),
+        query_kind: queryKind(query),
+      });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Search failed');
       setCanRetry(isRetryable(e));

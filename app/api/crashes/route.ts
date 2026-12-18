@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth/server';
+import { dotResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 
-const CRASH = 'https://data.transportation.gov/resource/4wxs-vbns.json';
+const CRASH = dotResource('4wxs-vbns');
 const TTL = 30 * 60 * 1000;
 const cache = new Map<string, { ts: number; data: unknown }>();
 const H = { 'X-App-Token': process.env.DOT_APP_TOKEN || '' };

@@ -34,11 +34,11 @@ const titleCase = (v: string) =>
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 border-b border-ink/10 py-1.5 last:border-0">
+    <div className="grid grid-cols-1 gap-x-4 gap-y-0.5 border-b border-ink/10 py-1.5 last:border-0 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)]">
       <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-steel">
         {label}
       </span>
-      <span className="max-w-[65%] break-words text-right text-sm text-ink">
+      <span className="min-w-0 break-words text-sm leading-5 text-ink">
         {value || '—'}
       </span>
     </div>

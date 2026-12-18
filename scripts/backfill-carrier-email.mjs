@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import pg from 'pg';
 
-const CENSUS = 'https://data.transportation.gov/resource/az4n-8mr2.json';
+const CENSUS = 'https://datahub.transportation.gov/resource/az4n-8mr2.json';
 const PAGE_SIZE = Math.min(Number(process.env.BACKFILL_PAGE_SIZE || 20000), 50000);
 const BATCH_SIZE = 5000;
 // Updating ~2.2 M rows creates dead tuples faster than the default autovacuum

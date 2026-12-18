@@ -1,11 +1,13 @@
 /**
- * Applies db/carrier-index.sql to the carrier-index Neon project.
+ * Applies db/carrier-index.sql to a carrier-index Neon project.
  *
  * Usage:
- *   node scripts/apply-carrier-index-schema.mjs
+ *   node scripts/apply-carrier-index-schema.mjs                    # active store
+ *   node scripts/apply-carrier-index-schema.mjs --scope inactive   # DOT-inactive store
  *
- * Reads CARRIER_INDEX_DATABASE_URL_UNPOOLED (or CARRIER_INDEX_DATABASE_URL)
- * from .env.local. Direct (unpooled) connections are required for DDL.
+ * Reads CARRIER_INDEX_DATABASE_URL_UNPOOLED (or CARRIER_INACTIVE_DATABASE_URL_UNPOOLED
+ * for --scope inactive) from .env.local. Direct (unpooled) connections are
+ * required for DDL.
  */
 
 import { readFileSync } from 'node:fs';
@@ -30,10 +32,24 @@ function loadEnv() {
 
 loadEnv();
 
+const args = process.argv.slice(2);
+const scopeIndex = args.indexOf('--scope');
+const scope = (scopeIndex >= 0 ? String(args[scopeIndex + 1] || '') : 'active').toLowerCase();
+if (scope !== 'active' && scope !== 'inactive') {
+  console.error('--scope must be "active" or "inactive"');
+  process.exit(1);
+}
+
 const connectionString =
-  process.env.CARRIER_INDEX_DATABASE_URL_UNPOOLED || process.env.CARRIER_INDEX_DATABASE_URL;
+  scope === 'inactive'
+    ? process.env.CARRIER_INACTIVE_DATABASE_URL_UNPOOLED || process.env.CARRIER_INACTIVE_DATABASE_URL
+    : process.env.CARRIER_INDEX_DATABASE_URL_UNPOOLED || process.env.CARRIER_INDEX_DATABASE_URL;
 if (!connectionString) {
-  console.error('CARRIER_INDEX_DATABASE_URL_UNPOOLED is not set');
+  console.error(
+    scope === 'inactive'
+      ? 'CARRIER_INACTIVE_DATABASE_URL_UNPOOLED is not set'
+      : 'CARRIER_INDEX_DATABASE_URL_UNPOOLED is not set'
+  );
   process.exit(1);
 }
 
@@ -46,7 +62,7 @@ try {
     `select pg_size_pretty(pg_database_size(current_database())) as size,
             (select count(*) from carrier_index) as rows`
   );
-  console.log('Schema applied:', rows[0]);
+  console.log(`Schema applied (${scope}):`, rows[0]);
 } finally {
   await client.end();
 }

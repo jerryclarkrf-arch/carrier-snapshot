@@ -9,7 +9,9 @@
         "lint": "eslint",
         "apply:carrier-index-schema": "node scripts/apply-carrier-index-schema.mjs",
         "backfill:carrier-email": "node scripts/backfill-carrier-email.mjs",
-        "sync:carrier-index": "node scripts/sync-carrier-index.mjs"
+        "backfill:carrier-filters": "node scripts/backfill-carrier-filters.mjs",
+        "sync:carrier-index": "node scripts/sync-carrier-index.mjs",
+        "report:missing-carriers": "node scripts/find-missing-carriers.mjs"
     },
     "dependencies": {
         "@neon/config": "^1.9.2",
@@ -20,6 +22,7 @@
         "cheerio": "^1.2.0",
         "next": "16.3.4",
         "pg": "^8.23.1",
+        "posthog-js": "^1.466.2",
         "react": "19.2.8",
         "react-dom": "19.2.8"
     },

@@ -32,9 +32,20 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Full sync of active carriers
+      - name: Full refresh of active carriers
         if: steps.config.outputs.ready == 'true'
-        run: node scripts/sync-carrier-index.mjs
         env:
           CARRIER_INDEX_DATABASE_URL_UNPOOLED: ${{ secrets.CARRIER_INDEX_DATABASE_URL_UNPOOLED }}
           DOT_APP_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
+        # A full pass is resumable: each attempt stops cleanly after 100 minutes
+        # and exits 3 when it is not finished, so up to three attempts run inside
+        # this job. The next scheduled run continues from the saved cursor.
+        run: |
+          for attempt in 1 2 3; do
+            echo "::group::Full refresh attempt $attempt"
+            node scripts/sync-carrier-index.mjs --max-minutes 100
+            code=$?
+            echo "::endgroup::"
+            if [ "$code" = "0" ]; then break; fi
+            if [ "$code" != "3" ]; then exit "$code"; fi
+          done

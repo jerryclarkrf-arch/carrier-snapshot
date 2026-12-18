@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth/server';
+import { dotResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ const SMS_DATASETS = [
   { id: 'm3ry-qcip', kind: 'ab_pass' },
   { id: 'h3zn-uid9', kind: 'c_pass' },
 ];
-const CRASH = 'https://data.transportation.gov/resource/4wxs-vbns.json';
+const CRASH = dotResource('4wxs-vbns');
 const TTL = 30 * 60 * 1000;
 const cache = new Map<string, { ts: number; data: unknown }>();
 const H = { 'X-App-Token': process.env.DOT_APP_TOKEN || '' };
@@ -49,7 +50,7 @@ export async function GET(req: NextRequest) {
 
   const fetchRow = async (id: string) => {
     const res = await fetch(
-      `https://data.transportation.gov/resource/${id}.json?$limit=1&$where=${encodeURIComponent(`dot_number='${dot}'`)}`,
+      `${dotResource(id)}?$limit=1&$where=${encodeURIComponent(`dot_number='${dot}'`)}`,
       { headers: H }
     );
     const data = await res.json();

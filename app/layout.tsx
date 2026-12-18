@@ -5,6 +5,7 @@ import {
   IBM_Plex_Sans,
 } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
+import PostHogAnalytics from "@/components/PostHogAnalytics";
 import "./globals.css";
 
 const display = Barlow_Condensed({
@@ -69,6 +70,7 @@ export default function RootLayout({
         </a>
         {children}
         <Analytics />
+        <PostHogAnalytics />
       </body>
     </html>
   );

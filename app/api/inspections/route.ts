@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/lib/auth/server';
+import { dotResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 
-const INSP = 'https://data.transportation.gov/resource/fx4q-ay7w.json';
+const INSP = dotResource('fx4q-ay7w');
 const TTL = 30 * 60 * 1000;
 const cache = new Map<string, { ts: number; data: unknown }>();
 

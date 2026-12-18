@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { auth } from '@/lib/auth/server';
+import { censusResource, dotResource } from '@/lib/dot-api';
 
 export const dynamic = 'force-dynamic';
 
-const INSURANCE = 'https://data.transportation.gov/resource/qh9u-swkp.json';
-const FINREQ = 'https://data.transportation.gov/resource/inys-ebih.json';
-const CENSUS = 'https://data.transportation.gov/resource/az4n-8mr2.json';
+const INSURANCE = dotResource('qh9u-swkp');
+const FINREQ = dotResource('inys-ebih');
+const CENSUS = censusResource();
 const TTL = 12 * 60 * 60 * 1000;
 const MAX_CACHE = 500;
 const SCRAPE_TIMEOUT = 6000;

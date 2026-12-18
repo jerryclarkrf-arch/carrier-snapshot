@@ -104,11 +104,11 @@ function DetailRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 border-b border-ink/10 py-1.5 last:border-0">
+    <div className="grid grid-cols-1 gap-x-4 gap-y-0.5 border-b border-ink/10 py-1.5 last:border-0 sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)]">
       <dt className="font-mono text-[10px] uppercase tracking-[0.08em] text-steel">
         {label}
       </dt>
-      <dd className="max-w-[65%] break-words text-right text-sm text-ink">
+      <dd className="min-w-0 break-words text-sm leading-5 text-ink">
         {children || '—'}
       </dd>
     </div>
@@ -142,11 +142,13 @@ function CopyBtn({
   label,
   text = 'Copy',
   compact = false,
+  className = '',
 }: {
   value: string;
   label: string;
   text?: string;
   compact?: boolean;
+  className?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -169,8 +171,8 @@ function CopyBtn({
       title={copied ? `Copied ${label}` : `Copy ${label}`}
       className={
         compact
-          ? 'pointer-events-auto relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border border-ink/20 bg-white text-steel transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink'
-          : 'btn btn-ghost px-2 text-[10px]'
+          ? `pointer-events-auto relative z-10 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-ink/20 bg-white text-steel transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink sm:h-7 sm:w-7 ${className}`
+          : `btn btn-ghost px-2 text-[10px] ${className}`
       }
     >
       {compact ? (
@@ -394,7 +396,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
           aria-hidden="true"
         />
 
-        <div className="pointer-events-none relative flex flex-col gap-4 p-4 pl-5 sm:p-5 sm:pl-6 xl:flex-row xl:items-center xl:justify-between">
+        <div className="pointer-events-none relative grid grid-cols-1 gap-4 p-4 pl-5 sm:p-5 sm:pl-6 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start xl:gap-6">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <StatusStamp status={c.dotStatus} label={`DOT ${c.dotStatus}`} />
@@ -448,7 +450,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
                   <span className="inline-flex items-center gap-1">
                     <a
                       href={`tel:${phone.replace(/\D/g, '')}`}
-                      className="pointer-events-auto relative z-10 inline-flex items-center gap-1 hover:text-ink"
+                      className="pointer-events-auto relative z-10 inline-flex min-h-11 items-center gap-1 hover:text-ink sm:min-h-0"
                     >
                       <PhoneIcon size={12} />
                       {phone}
@@ -467,7 +469,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
                   <span className="inline-flex min-w-0 items-center gap-1">
                     <a
                       href={`mailto:${email}`}
-                      className="pointer-events-auto relative z-10 inline-flex min-w-0 items-center gap-1 break-all hover:text-ink"
+                      className="pointer-events-auto relative z-10 inline-flex min-h-11 min-w-0 items-center gap-1 break-all hover:text-ink sm:min-h-0"
                     >
                       <MailIcon size={12} className="shrink-0" />
                       {email}
@@ -483,7 +485,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-4 xl:shrink-0 xl:justify-end">
+          <div className="flex items-end justify-between gap-4 border-t border-ink/10 pt-3 xl:flex-col xl:items-end xl:border-t-0 xl:pt-0">
             <dl className="flex gap-4">
               <div className="border-l border-ink/15 pl-3">
                 <dt className="font-mono text-[9px] uppercase tracking-[0.1em] text-steel">
@@ -503,7 +505,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
               </div>
             </dl>
 
-            <span className="inline-flex min-h-11 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-steel">
+            <span className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap border border-ink/20 bg-white px-2 py-1 font-mono text-[10px] uppercase tracking-[0.1em] text-steel">
               {session?.user ? (open ? 'Close' : 'Open dossier') : 'Sign in to open'}
               {session?.user ? (
                 <ChevronDownIcon
@@ -521,7 +523,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
       {/* Expanded detail */}
       {open && (
         <div id={`carrier-${c.usdot}`} className="border-t-2 border-ink bg-paper/30 p-4 sm:p-5">
-          <div className="flex flex-col gap-3 border-b border-ink/15 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 border-b border-ink/15 pb-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <UsdotPlate usdot={c.usdot} />
               <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-steel">
@@ -529,14 +531,14 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap xl:justify-end">
               {session?.user ? (
                 <button
                   type="button"
                   onClick={toggleWatch}
                   disabled={watched.loading}
                   aria-pressed={watched.watching}
-                  className={`btn ${
+                  className={`btn max-sm:col-span-2 max-sm:w-full ${
                     watched.watching
                       ? 'border-authority bg-authority text-white hover:bg-authority/90'
                       : 'btn-secondary'
@@ -557,23 +559,28 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
                   )}
                 </button>
               ) : (
-                <Link href="/auth/sign-in" className="btn btn-secondary">
+                <Link href="/auth/sign-in" className="btn btn-secondary max-sm:col-span-2 max-sm:w-full">
                   <LockIcon size={14} />
                   Sign in to watch
                 </Link>
               )}
-              <CopyBtn value={c.usdot} label="USDOT number" text="Copy USDOT" />
+              <CopyBtn
+                value={c.usdot}
+                label="USDOT number"
+                text="Copy USDOT"
+                className="max-sm:w-full"
+              />
               <button
                 type="button"
                 onClick={expand}
-                className="btn btn-ghost px-3"
+                className="btn btn-ghost max-sm:w-full px-3"
               >
                 Close snapshot
               </button>
             </div>
           </div>
 
-          <dl className="mt-4 grid grid-cols-1 gap-x-8 border border-ink/15 bg-white p-4 md:grid-cols-2">
+          <dl className="mt-4 grid grid-cols-1 gap-x-8 border border-ink/15 bg-white p-4 xl:grid-cols-2">
             <DetailRow label="Owner / representative">
               {c.companyOfficer || (ins?.loading ? 'Loading…' : ins?.owner) || 'Not listed'}
             </DetailRow>
@@ -582,7 +589,7 @@ export default function CarrierCard({ carrier: base }: { carrier: Carrier }) {
             <DetailRow label="Authority type">{c.authType || 'N/A'}</DetailRow>
             <DetailRow label="Last MCS-150">{c.mcs150 || 'N/A'}</DetailRow>
             <DetailRow label="Added to census">{c.addDate || 'N/A'}</DetailRow>
-            <div className="pt-3 md:col-span-2">
+            <div className="pt-3 xl:col-span-2">
               <dt className="field-label">Cargo</dt>
               <dd className="flex flex-wrap gap-1.5">
                 {cargoTags.length ? (

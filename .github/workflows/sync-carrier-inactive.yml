@@ -1,0 +1,52 @@
+name: Sync inactive carrier index
+
+on:
+  schedule:
+    # Wednesdays at 15:00 UTC - after the active full refresh and inside DOT's
+    # quiet window. Inactive carriers change far more slowly than active ones.
+    - cron: '0 15 * * 3'
+  workflow_dispatch:
+
+concurrency:
+  group: carrier-index-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-save --no-audit --no-fund pg@^8.23.1
+      - id: config
+        env:
+          INDEX_DB: ${{ secrets.CARRIER_INACTIVE_DATABASE_URL_UNPOOLED }}
+          DOT_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
+        run: |
+          if [ -z "$INDEX_DB" ] || [ -z "$DOT_TOKEN" ]; then
+            echo "::warning::Repository secrets CARRIER_INACTIVE_DATABASE_URL_UNPOOLED and/or DOT_APP_TOKEN are not set. Skipping."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Full refresh of DOT-inactive carriers
+        if: steps.config.outputs.ready == 'true'
+        env:
+          CARRIER_INACTIVE_DATABASE_URL_UNPOOLED: ${{ secrets.CARRIER_INACTIVE_DATABASE_URL_UNPOOLED }}
+          DOT_APP_TOKEN: ${{ secrets.DOT_APP_TOKEN }}
+        # Same resumable behaviour as the active refresh: up to three attempts,
+        # each stops cleanly after 100 minutes (exit 3) and continues from the
+        # saved cursor on the next attempt or the next scheduled run.
+        run: |
+          for attempt in 1 2 3; do
+            echo "::group::Inactive refresh attempt $attempt"
+            node scripts/sync-carrier-index.mjs --scope inactive --max-minutes 100
+            code=$?
+            echo "::endgroup::"
+            if [ "$code" = "0" ]; then break; fi
+            if [ "$code" != "3" ]; then exit "$code"; fi
+          done
