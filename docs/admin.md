@@ -85,7 +85,19 @@ console disables the buttons while a run is queued or in progress.
 
 Apply with `node --env-file=.env.local scripts/migrate.mjs`.
 
-## Deleting or limiting access
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `GitHub API 403: Resource not accessible by personal access token` | The fine-grained PAT lists no repository, or **Actions** is set to *Read* | Token → Repository access: **Only select repositories → carrier-snapshot**; Permissions → **Actions: Read and write** (Metadata: Read is implied). The console prints the same hint and a capability line under *Scheduled syncs* (`repo not visible` / `actions not readable`) |
+| `GitHub 404 for … - the token cannot see that repository` | Repo missing from the token's selected repositories, or the fork was renamed | Re-select the repository on the token |
+| Buttons disabled, "dispatch token missing" | `GITHUB_DISPATCH_TOKEN` unset in that deployment | Add it to Vercel (Production) and redeploy |
+| Security note about `gho_` / `ghp_` | Token is an OAuth or classic PAT | Replace with a fine-grained PAT (above) |
+
+Granting the permission on an existing token takes effect immediately — no
+redeploy is needed, because the token itself is unchanged. Replacing the token
+*does* need a redeploy so the new value is loaded.
+
 
 Remove the email from `ADMIN_EMAILS` (or unset it) and redeploy. No user data is
 stored by the console itself; the audit trail stays in `admin_actions`.

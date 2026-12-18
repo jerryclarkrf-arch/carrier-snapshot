@@ -63,6 +63,18 @@ async function gh<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     const body = (await res.text()).slice(0, 300);
+    if (res.status === 403 && /Resource not accessible by personal access token/i.test(body)) {
+      // The most common fine-grained PAT mistake: the token lists no repo, or
+      // Actions is "Read" instead of "Read and write".
+      throw new Error(
+        `GitHub rejected the token (403). A fine-grained PAT needs these settings: ` +
+          `repository access = only ${repo}, permissions = Actions: Read and write ` +
+          `(Metadata: Read is implied). See docs/admin.md → Troubleshooting.`
+      );
+    }
+    if (res.status === 404) {
+      throw new Error(`GitHub 404 for ${repo}${path} - the token cannot see that repository.`);
+    }
     throw new Error(`GitHub API ${res.status}: ${body || res.statusText}`);
   }
   return (res.status === 204 ? null : await res.json()) as T;
@@ -109,6 +121,64 @@ export async function listWorkflowRuns(limit = 15): Promise<GithubRun[]> {
 /** Runs that are queued or executing right now (used to disable the buttons). */
 export function activeRuns(runs: GithubRun[]): GithubRun[] {
   return runs.filter((run) => run.status === 'queued' || run.status === 'in_progress');
+}
+
+export interface TokenCheck {
+  configured: boolean;
+  kind: GithubTokenKind;
+  repo: string;
+  repoVisible: boolean;
+  actionsReadable: boolean;
+  problems: string[];
+}
+
+let tokenCheckCache: { at: number; value: TokenCheck } | null = null;
+
+/**
+ * Capability probe (two read calls, cached for a minute) so the console can say
+ * *why* a dispatch will fail before the user clicks, instead of only after a 403.
+ */
+export async function checkToken(): Promise<TokenCheck> {
+  const { configured, kind, repo } = githubConfig();
+  const result: TokenCheck = {
+    configured,
+    kind,
+    repo,
+    repoVisible: false,
+    actionsReadable: false,
+    problems: [],
+  };
+
+  if (!configured) {
+    result.problems.push('GITHUB_DISPATCH_TOKEN is not set, so manual runs are disabled.');
+    return result;
+  }
+  if (tokenCheckCache && Date.now() - tokenCheckCache.at < 60_000) return tokenCheckCache.value;
+
+  try {
+    await gh<unknown>('');
+    result.repoVisible = true;
+  } catch (error) {
+    result.problems.push(error instanceof Error ? error.message : String(error));
+  }
+
+  if (result.repoVisible) {
+    try {
+      await gh<unknown>('/actions/workflows?per_page=1');
+      result.actionsReadable = true;
+    } catch {
+      result.problems.push(
+        'The token can see the repository but not its Actions - set the permission to "Actions: Read and write".'
+      );
+    }
+  }
+
+  if (result.repoVisible && result.actionsReadable && kind !== 'fine-grained') {
+    result.problems.push('The token is not a fine-grained PAT; narrow it to this repository.');
+  }
+
+  tokenCheckCache = { at: Date.now(), value: result };
+  return result;
 }
 
 export function runUrl(repoRelativeId: number): string {

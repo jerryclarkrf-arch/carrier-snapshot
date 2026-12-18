@@ -7,7 +7,7 @@ import {
   healthSnapshot,
   recentAdminActions,
 } from '@/lib/admin/data';
-import { activeRuns, githubConfig, listWorkflowRuns } from '@/lib/admin/github';
+import { activeRuns, checkToken, githubConfig, listWorkflowRuns } from '@/lib/admin/github';
 import { probeCensusAction, triggerSync } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -60,12 +60,13 @@ export default async function AdminPage({
   const result = typeof params.result === 'string' ? params.result : null;
   const message = typeof params.message === 'string' ? params.message : null;
 
-  const [health, users, userStats, actions, ghRuns] = await Promise.all([
+  const [health, users, userStats, actions, ghRuns, tokenCheck] = await Promise.all([
     healthSnapshot(),
     appUsers(150),
     appUserStats(),
     recentAdminActions(12),
     listWorkflowRuns(12),
+    checkToken(),
   ]);
 
   const config = githubConfig();
@@ -237,6 +238,21 @@ export default async function AdminPage({
             Replace it with a fine-grained token: repository access <em>only</em> {config.repo},
             permissions <em>Actions: Read and write</em> + <em>Metadata: Read</em>.
           </p>
+        )}
+        {config.configured && (
+          <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.08em] text-steel">
+            token {tokenCheck.kind} · repo {tokenCheck.repoVisible ? 'visible' : 'not visible'} ·
+            actions {tokenCheck.actionsReadable ? 'readable' : 'not readable'}
+          </p>
+        )}
+        {tokenCheck.problems.length > 0 && (
+          <ul className="mt-1 space-y-1">
+            {tokenCheck.problems.map((problem) => (
+              <li key={problem} className="text-[11px] leading-5 text-alert">
+                {problem}
+              </li>
+            ))}
+          </ul>
         )}
         {running.length > 0 && (
           <p className="mt-2 text-xs leading-5 text-steel">
